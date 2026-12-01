@@ -1,0 +1,28 @@
+dataset:
+  name: pbmc3k
+  description: >
+    3k PBMCs from a healthy donor (10x Genomics, Chromium v1, hg19).
+    Canonical teaching dataset used by the Seurat and Scanpy tutorials.
+  organism: human
+  source:
+    uri: https://cf.10xgenomics.com/samples/cell/pbmc3k/pbmc3k_filtered_gene_bc_matrices.tar.gz
+    sha256: 847d6ebd9a1ec9a768f2be7e40ca42cbfe75ebeb6d76a4c24167041699dc28b5
+    format: 10x_mtx_tar
+    matrix_subdir: filtered_gene_bc_matrices/hg19
+
+params:
+  annotate:
+    # Based on the Seurat PBMC3k tutorial markers, extended so that populations
+    # sharing a marker can be told apart:
+    #  * CD4 naive vs memory both express IL7R; CCR7/LEF1/SELL vs AQP3/GPR183/CD40LG split them
+    #  * cytotoxic CD8 T cells express NKG7, so NK uses NK-specific KLRF1/KLRD1 and CD8 adds CD3E/GZMK
+    markers:
+      "Naive CD4 T": [CD3E, IL7R, CCR7, LEF1, SELL]
+      "Memory CD4 T": [CD3E, IL7R, S100A4, AQP3, GPR183, CD40LG]
+      "CD8 T": [CD3E, CD8A, CD8B, GZMK]
+      "NK": [GNLY, NKG7, KLRF1, KLRD1]
+      "CD14+ Mono": [CD14, LYZ]
+      "FCGR3A+ Mono": [FCGR3A, MS4A7]
+      "B": [MS4A1, CD79A]
+      "DC": [FCER1A, CST3]
+      "Platelet": [PPBP, PF4]

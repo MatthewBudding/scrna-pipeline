@@ -1,0 +1,42 @@
+# Pipeline-wide defaults. Dataset configs (config/datasets/*.yaml) may override
+# any stage parameter under their own `params:` block.
+#
+# Relative paths are resolved against the current working directory.
+# SCRNA_DATA_ROOT / SCRNA_REPORTS_ROOT env vars override these if set.
+
+paths:
+  data_root: data
+  reports_root: reports
+
+params:
+  ingest:
+    var_names: gene_symbols   # gene_symbols | gene_ids
+
+  qc:
+    mito_prefix: "MT-"
+    min_genes: 200            # drop cells with fewer detected genes (empty droplets / debris)
+    max_genes: 2500           # drop cells with more detected genes (likely doublets)
+    min_counts: null          # optional lower bound on total UMI counts
+    max_counts: null          # optional upper bound on total UMI counts
+    max_pct_mt: 5.0           # drop cells with high mitochondrial fraction (dying cells)
+    min_cells: 3              # drop genes detected in fewer cells
+
+  normalize:
+    target_sum: 10000
+    n_top_genes: 2000
+    hvg_flavor: seurat        # seurat | cell_ranger (both operate on log-normalized data)
+    scale_max_value: 10.0
+
+  cluster:
+    n_pcs: 40
+    n_neighbors: 10
+    resolution: 1.0
+    random_state: 0
+    compute_umap: true
+
+  annotate:
+    method: markers
+    min_score: 0.0            # clusters whose best mean score is <= this are labeled "Unknown"
+    standardize_scores: true  # z-score each cell type's score across cells before comparing
+    random_state: 0
+    markers: {}               # provided per dataset

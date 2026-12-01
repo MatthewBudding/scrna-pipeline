@@ -1,0 +1,50 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "scrna-pipeline"
+version = "0.1.0"
+description = "Reproducible, orchestrated scRNA-seq processing pipeline: raw 10x counts to annotated cell types."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Matthew Budding" }]
+dependencies = [
+    "scanpy>=1.10",
+    "anndata>=0.10",
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "scipy>=1.11",
+    "pyarrow>=15",
+    "pydantic>=2.6",
+    "pyyaml>=6",
+    "pandera>=0.20",
+    "leidenalg>=0.10",
+    "igraph>=0.11",
+    "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+scrna-pipeline = "scrna_pipeline.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/scrna_pipeline"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    "ignore::FutureWarning",
+    "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

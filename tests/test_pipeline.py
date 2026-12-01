@@ -1,0 +1,148 @@
+"""End-to-end smoke tests on the synthetic dataset."""
+
+import json
+
+import pandas as pd
+import pytest
+
+from scrna_pipeline import io
+from scrna_pipeline.cli import main
+from scrna_pipeline.runner import MissingUpstreamError, run_pipeline, run_stage
+from scrna_pipeline.stages.ingest import ChecksumMismatch
+
+from .conftest import CELLS_PER_POP, N_BAD_CELLS, PIPELINE_CONFIG, POPULATIONS
+
+
+def test_full_pipeline_then_idempotent_rerun(cfg):
+    first = run_pipeline(cfg)
+    assert [r.status for r in first] == ["executed"] * len(io.STAGE_ORDER)
+    for r in first:
+        assert r.ref.is_complete
+        manifest = r.ref.manifest()
+        assert manifest["version"] == r.ref.version
+        assert all(len(o["sha256"]) == 64 for o in manifest["outputs"])
+
+    second = run_pipeline(cfg)
+    assert [r.status for r in second] == ["skipped"] * len(io.STAGE_ORDER)
+    assert [r.ref.version for r in second] == [r.ref.version for r in first]
+
+
+def test_pipeline_outputs_and_biology(cfg, synthetic_counts):
+    results = {r.ref.stage: r.ref for r in run_pipeline(cfg)}
+
+    qc = io.read_parquet(results["qc"].path / "qc_metrics.parquet")
+    assert len(qc) == CELLS_PER_POP * len(POPULATIONS)
+    assert (~qc["passed_qc"]).sum() == N_BAD_CELLS
+
+    cells = io.read_parquet(results["annotate"].path / "cells.parquet")
+    assert len(cells) == len(qc) - N_BAD_CELLS
+    # The populations are well separated, so annotation should recover ground truth exactly.
+    _, _, barcodes, truth = synthetic_counts
+    expected = cells["barcode"].map(dict(zip(barcodes, truth, strict=True)))
+    assert (cells["cell_type"] == expected).all()
+    assert cells["leiden"].nunique() >= len(POPULATIONS)
+
+    summary = io.read_parquet(results["report"].path / "run_summary.parquet")
+    assert summary.loc[0, "n_cells_qc"] == len(cells)
+    report = (results["report"].path / "report.md").read_text()
+    assert "synthetic" in report and "Provenance" in report
+    published = cfg.paths.reports_root / "synthetic" / f"v={results['report'].version}"
+    assert (published / "report.md").is_file()
+    assert (published / "umap_cell_types.png").is_file()
+
+
+def test_param_change_reuses_upstream_and_keeps_history(cfg):
+    original = {r.ref.stage: r for r in run_pipeline(cfg)}
+    params = cfg.params.model_copy(
+        update={"cluster": cfg.params.cluster.model_copy(update={"resolution": 0.5})}
+    )
+    changed = {r.ref.stage: r for r in run_pipeline(cfg.model_copy(update={"params": params}))}
+
+    for stage in ("ingest", "qc", "normalize"):
+        assert changed[stage].status == "skipped"
+    for stage in ("cluster", "annotate", "report"):
+        assert changed[stage].status == "executed"
+        assert original[stage].ref.path.is_dir()  # old version not clobbered
+        assert changed[stage].ref.path != original[stage].ref.path
+
+
+def test_stage_refuses_to_run_without_upstream(cfg):
+    with pytest.raises(MissingUpstreamError, match="ingest"):
+        run_stage(cfg, "qc")
+
+
+def test_incomplete_upstream_is_not_trusted(cfg):
+    run_stage(cfg, "ingest")
+    (io.artifact_ref(cfg, "ingest").path / io.SUCCESS_MARKER).unlink()
+    with pytest.raises(MissingUpstreamError):
+        run_stage(cfg, "qc")
+
+
+def test_checksum_mismatch_fails_ingest(cfg):
+    bad = cfg.dataset.source.model_copy(update={"sha256": "0" * 64})
+    bad_cfg = cfg.model_copy(update={"dataset": cfg.dataset.model_copy(update={"source": bad})})
+    with pytest.raises(ChecksumMismatch):
+        run_stage(bad_cfg, "ingest")
+    assert not io.artifact_ref(bad_cfg, "ingest").path.exists()
+
+
+def test_cli_run_writes_run_record(dataset_config, cfg, capsys):
+    rc = main(
+        [
+            "run",
+            "--config",
+            str(PIPELINE_CONFIG),
+            "--dataset",
+            str(dataset_config),
+            "--stages",
+            "ingest,qc",
+        ]
+    )
+    assert rc == 0
+    records = list((cfg.paths.data_root / "runs" / "synthetic").glob("*.json"))
+    assert len(records) == 1
+    record = json.loads(records[0].read_text())
+    assert record["status"] == "success"
+    assert [s["stage"] for s in record["stages"]] == ["ingest", "qc"]
+
+
+def test_cli_failure_returns_nonzero_and_records_error(dataset_config, cfg):
+    rc = main(
+        [
+            "run",
+            "--config",
+            str(PIPELINE_CONFIG),
+            "--dataset",
+            str(dataset_config),
+            "--stages",
+            "normalize",
+        ]
+    )
+    assert rc == 1
+    record = json.loads(
+        next((cfg.paths.data_root / "runs" / "synthetic").glob("*.json")).read_text()
+    )
+    assert record["status"] == "failed"
+    assert "MissingUpstreamError" in record["error"]
+
+
+def test_cli_plan(dataset_config, capsys):
+    assert main(["plan", "--config", str(PIPELINE_CONFIG), "--dataset", str(dataset_config)]) == 0
+    out = capsys.readouterr().out
+    assert all(stage in out for stage in io.STAGE_ORDER)
+    assert "pending" in out
+
+
+def test_annotation_unknown_below_min_score():
+    from scrna_pipeline.stages.annotate import UNKNOWN, label_clusters
+
+    obs = pd.DataFrame(
+        {
+            "leiden": ["0", "0", "1", "1"],
+            "s_a": [2.0, 2.0, -1.0, -1.0],
+            "s_b": [0.0, 0.0, -2.0, -2.0],
+        }
+    )
+    table = label_clusters(obs, {"A": "s_a", "B": "s_b"}, "leiden", min_score=0.0)
+    assert table["cell_type"].tolist() == ["A", UNKNOWN]
+    assert table["margin"].tolist() == pytest.approx([2.0, 1.0])

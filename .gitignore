@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+build/
+dist/
+
+# Data & generated artifacts (medallion layers are reproducible from config)
+data/**
+!data/raw/
+!data/clean/
+!data/curated/
+!data/*/.gitkeep
+reports/**
+!reports/.gitkeep
+
+# Env / secrets
+.env
+*.json.key
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

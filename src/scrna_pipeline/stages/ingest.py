@@ -17,9 +17,13 @@ from pathlib import Path
 
 import scanpy as sc
 
-from scrna_pipeline import io
+from scrna_pipeline import __version__, io
 from scrna_pipeline.config import SourceConfig
 from scrna_pipeline.validation.schemas import barcode_table, gene_table, validate_raw_counts
+
+# Some data hosts (10x Genomics' CDN among them) reject Python's default
+# "Python-urllib/x.y" user agent with HTTP 403, so identify the client explicitly.
+USER_AGENT = f"scrna-pipeline/{__version__} (+https://github.com/MatthewBudding/scrna-pipeline)"
 
 
 class ChecksumMismatch(RuntimeError):
@@ -44,7 +48,8 @@ def fetch_source(source: SourceConfig, data_root: Path, dataset: str, log) -> tu
         if not local.exists():
             log.info("downloading source", extra={"uri": source.uri})
             part = local.with_suffix(local.suffix + ".part")
-            with urllib.request.urlopen(source.uri, timeout=120) as resp, open(part, "wb") as fh:
+            request = urllib.request.Request(source.uri, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(request, timeout=120) as resp, open(part, "wb") as fh:
                 shutil.copyfileobj(resp, fh)
             part.replace(local)
         else:

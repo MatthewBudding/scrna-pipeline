@@ -146,3 +146,28 @@ def test_annotation_unknown_below_min_score():
     table = label_clusters(obs, {"A": "s_a", "B": "s_b"}, "leiden", min_score=0.0)
     assert table["cell_type"].tolist() == ["A", UNKNOWN]
     assert table["margin"].tolist() == pytest.approx([2.0, 1.0])
+
+
+def test_remote_download_sends_user_agent(tmp_path, synthetic_source, monkeypatch):
+    """Regression: 10x's CDN returns 403 to Python's default urllib user agent."""
+    import io as stdlib_io
+    import logging
+    import urllib.request
+
+    from scrna_pipeline.config import SourceConfig
+    from scrna_pipeline.stages import ingest
+
+    seen = {}
+
+    def fake_urlopen(request, timeout):
+        seen["user_agent"] = request.get_header("User-agent")
+        return stdlib_io.BytesIO(synthetic_source.read_bytes())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    source = SourceConfig(uri="https://example.org/data/synthetic.tar.gz", format="10x_mtx_tar")
+    local, _ = ingest.fetch_source(
+        source, tmp_path / "data", "synthetic", logging.LoggerAdapter(logging.getLogger("t"), {})
+    )
+
+    assert seen["user_agent"].startswith("scrna-pipeline/")
+    assert local.read_bytes() == synthetic_source.read_bytes()

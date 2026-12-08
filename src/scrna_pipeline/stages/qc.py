@@ -11,6 +11,8 @@ the filter auditable: you can see exactly which rule removed which cell.
 
 from __future__ import annotations
 
+import inspect
+
 import numpy as np
 import pandas as pd
 import scanpy as sc
@@ -35,6 +37,23 @@ def compute_qc_metrics(adata: AnnData, mito_prefix: str) -> pd.DataFrame:
         }
     )
 
+def score_doublets(adata: AnnData, params: QCParams) -> pd.DataFrame:
+    """Run Scrublet on raw counts; return barcode, doublet_score, predicted_doublet."""
+    # Scanpy renamed the seed argument (random_state -> rng) in 1.13; support both.
+    seed_arg = "rng" if "rng" in inspect.signature(sc.pp.scrublet).parameters else "random_state"
+    sc.pp.scrublet(
+        adata,
+        expected_doublet_rate=params.expected_doublet_rate,
+        verbose=False,
+        **{seed_arg: params.random_state},
+    )
+    return pd.DataFrame(
+        {
+            "barcode": adata.obs_names.astype(str),
+            "doublet_score": adata.obs["doublet_score"].to_numpy(dtype=float),
+            "predicted_doublet": adata.obs["predicted_doublet"].to_numpy(dtype=bool),
+        }
+    )
 
 def apply_cell_filters(metrics: pd.DataFrame, params: QCParams) -> pd.DataFrame:
     """Add one boolean column per rule plus an overall ``passed_qc`` flag."""
@@ -46,6 +65,7 @@ def apply_cell_filters(metrics: pd.DataFrame, params: QCParams) -> pd.DataFrame:
         "pass_min_counts": counts >= params.min_counts if params.min_counts is not None else True,
         "pass_max_counts": counts <= params.max_counts if params.max_counts is not None else True,
         "pass_max_pct_mt": pct_mt <= params.max_pct_mt if params.max_pct_mt is not None else True,
+        "pass_doublet": ~m["predicted_doublet"] if "predicted_doublet" in m else True,
     }
     for name, mask in rules.items():
         m[name] = np.broadcast_to(np.asarray(mask, dtype=bool), len(m)).copy()
@@ -66,7 +86,10 @@ def run(ctx) -> None:
     adata = io.read_h5ad(ctx.input_path("ingest", "counts.h5ad"))
     n_cells_in, n_genes_in = adata.n_obs, adata.n_vars
 
-    metrics = apply_cell_filters(compute_qc_metrics(adata, params.mito_prefix), params)
+    metrics = compute_qc_metrics(adata, params.mito_prefix)
+    if params.detect_doublets:
+        metrics = metrics.merge(score_doublets(adata, params), on="barcode", validate="1:1")
+    metrics = apply_cell_filters(metrics, params)
     metrics = validate_qc_metrics(metrics)
     filtered = filter_adata(adata, metrics, params)
 

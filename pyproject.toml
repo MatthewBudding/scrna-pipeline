@@ -22,6 +22,7 @@ dependencies = [
     "leidenalg>=0.10",
     "igraph>=0.11",
     "matplotlib>=3.8",
+    "scikit-image>=0.22",
 ]
 
 [project.optional-dependencies]

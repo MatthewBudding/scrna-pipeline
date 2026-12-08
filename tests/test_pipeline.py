@@ -171,3 +171,52 @@ def test_remote_download_sends_user_agent(tmp_path, synthetic_source, monkeypatc
 
     assert seen["user_agent"].startswith("scrna-pipeline/")
     assert local.read_bytes() == synthetic_source.read_bytes()
+
+def test_low_margin_clusters_flagged_ambiguous():
+    from scrna_pipeline.stages.annotate import label_clusters
+
+    # cluster 0: A clearly wins; cluster 1: A beats B by only 0.1
+    obs = pd.DataFrame(
+        {"leiden": ["0", "0", "1", "1"], "s_a": [2.0, 2.0, 1.0, 1.0], "s_b": [0.0, 0.0, 0.9, 0.9]}
+    )
+    table = label_clusters(obs, {"A": "s_a", "B": "s_b"}, "leiden", min_score=0.0, min_margin=0.5)
+    assert table["cell_type"].tolist() == ["A", "A"]  # best guess is kept
+    assert table["ambiguous"].tolist() == [False, True]
+    assert table["runner_up"].tolist() == ["B", "B"]
+
+def test_unclaimed_cell_type_detected():
+    from scrna_pipeline.stages.annotate import label_clusters, unclaimed_cell_types
+
+    # One cluster of 10 cells: 6 look like A, 4 look like B. The cluster is labelled A,
+    # so B (40% of cells) has been absorbed and should be reported.
+    obs = pd.DataFrame(
+        {
+            "leiden": ["0"] * 10,
+            "s_a": [2.0] * 6 + [0.0] * 4,
+            "s_b": [0.0] * 6 + [1.0] * 4,
+        }
+    )
+    columns = {"A": "s_a", "B": "s_b"}
+    clusters = label_clusters(obs, columns, "leiden", min_score=0.0)
+    assert clusters["cell_type"].tolist() == ["A"]
+
+    assert unclaimed_cell_types(obs, columns, clusters, min_fraction=0.3) == {"B": 4}
+    assert unclaimed_cell_types(obs, columns, clusters, min_fraction=0.5) == {}
+
+
+def test_annotation_without_standardized_scores(cfg, synthetic_counts):
+    """The non-default path: annotate must still run and label correctly with raw scores."""
+    annotate = cfg.params.annotate.model_copy(update={"standardize_scores": False})
+    raw_cfg = cfg.model_copy(
+        update={"params": cfg.params.model_copy(update={"annotate": annotate})}
+    )
+    results = {
+        r.ref.stage: r.ref
+        for r in run_pipeline(raw_cfg, ["ingest", "qc", "normalize", "cluster", "annotate"])
+    }
+
+    assert results["annotate"].manifest()["metrics"]["standardize_scores"] is False
+    cells = io.read_parquet(results["annotate"].path / "cells.parquet")
+    _, _, barcodes, truth = synthetic_counts
+    expected = cells["barcode"].map(dict(zip(barcodes, truth, strict=True)))
+    assert (cells["cell_type"] == expected).all()

@@ -53,12 +53,24 @@ def git_commit() -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
 
+def git_dirty() -> bool | None:
+    """True if the checkout has uncommitted changes (None if not running from git)."""
+    try:
+        here = Path(__file__).resolve().parent
+        status = subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=here, stderr=subprocess.DEVNULL, timeout=5
+        )
+        return bool(status.strip())
+    except (OSError, subprocess.SubprocessError):
+        return None
 
+    
 def environment_info() -> dict[str, Any]:
     return {
         "python": platform.python_version(),
         "platform": platform.platform(),
         "pipeline_version": __version__,
         "git_commit": git_commit(),
+        "git_dirty": git_dirty(),
         "packages": package_versions(),
     }

@@ -21,6 +21,7 @@ import pandas as pd  # noqa: E402
 
 from scrna_pipeline import io  # noqa: E402
 from scrna_pipeline.stages.annotate import UNKNOWN  # noqa: E402
+from scrna_pipeline.utils.metadata import environment_info  # noqa: E402
 
 # Validated categorical palette (fixed order; colour follows the entity, never its rank).
 CATEGORICAL = [
@@ -207,15 +208,36 @@ def run(ctx) -> None:
     failing = pd.DataFrame(
         sorted(m["qc"]["cells_failing_rule"].items()), columns=["rule", "cells_failing"]
     )
-    cluster_view = clusters[["cluster", "n_cells", "cell_type", "best_score", "margin"]]
+    cluster_view = clusters[
+        ["cluster", "n_cells", "cell_type", "best_score", "runner_up", "margin", "ambiguous"]
+    ]
+
+    def _commit(man: dict) -> str:
+        e = man["environment"]
+        short = (e.get("git_commit") or "n/a")[:7]
+        return short + (" (uncommitted changes)" if e.get("git_dirty") else "")
+
+    # Each stage may have been produced by different code (cached stages are reused),
+    # so record the commit per stage rather than assuming one for the whole run.
     versions = pd.DataFrame(
         [
-            (s, man["version"], man["finished_at"], man["duration_s"])
+            (s, man["version"], _commit(man), man["finished_at"], man["duration_s"])
             for s, man in manifests.items()
         ],
-        columns=["stage", "version", "finished_at", "duration_s"],
+        columns=["stage", "version", "commit", "finished_at", "duration_s"],
     )
-    env = manifests["ingest"]["environment"]
+    env = environment_info()  # the code generating this report, not a cached stage
+
+    warnings = [
+        f"- **{cell_type}** has no cluster, but {n:,} cells individually match it best. "
+        "It may have been merged into a neighbouring cluster."
+        for cell_type, n in m["annotate"].get("unclaimed_cell_types", {}).items()
+    ]
+    if env.get("git_dirty"):
+        warnings.append(
+            "- The pipeline code had **uncommitted changes** when this ran, so the commit "
+            "below does not fully describe the code that produced it."
+        )
 
     lines = [
         f"# scRNA-seq pipeline report: `{cfg.dataset.name}`",
@@ -241,6 +263,9 @@ def run(ctx) -> None:
         "",
         "A cell can fail more than one rule.",
         "",
+        f"({m['annotate']['n_unknown_cells']} cells unknown)",
+        "",
+        *(["## Warnings", "", *warnings, ""] if warnings else []),
         "## Annotation",
         "",
         *(["![UMAP by cell type](umap_cell_types.png)", ""] if has_umap else []),
@@ -257,7 +282,8 @@ def run(ctx) -> None:
         "",
         f"- **Source:** `{m['ingest']['source_uri']}`",
         f"- **Source SHA-256:** `{m['ingest']['source_sha256']}`",
-        f"- **Pipeline:** v{env['pipeline_version']}, commit `{env['git_commit'] or 'n/a'}`",
+        f"- **Pipeline:** v{env['pipeline_version']}, commit `{env['git_commit'] or 'n/a'}`"
+        + (" (with uncommitted changes)" if env.get("git_dirty") else ""),
         f"- **Python:** {env['python']}; "
         + ", ".join(f"{k} {v}" for k, v in env["packages"].items() if v),
         "",

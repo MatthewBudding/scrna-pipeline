@@ -20,6 +20,9 @@ params:
     max_counts: null          # optional upper bound on total UMI counts
     max_pct_mt: 5.0           # drop cells with high mitochondrial fraction (dying cells)
     min_cells: 3              # drop genes detected in fewer cells
+    detect_doublets: true     # flag and drop likely doublets with Scrublet
+    expected_doublet_rate: 0.05
+    random_state: 0
 
   normalize:
     target_sum: 10000
@@ -37,6 +40,8 @@ params:
   annotate:
     method: markers
     min_score: 0.0            # clusters whose best mean score is <= this are labeled "Unknown"
+    min_margin: 0.0           # clusters whose lead over the runner-up is below this are flagged ambiguous
+    unclaimed_warn_fraction: 0.05  # warn if this share of cells best-matches a type no cluster got
     standardize_scores: true  # z-score each cell type's score across cells before comparing
     random_state: 0
     markers: {}               # provided per dataset

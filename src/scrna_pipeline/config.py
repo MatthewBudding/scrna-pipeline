@@ -71,6 +71,9 @@ class QCParams(_Strict):
     max_counts: int | None = Field(default=None, ge=1)
     max_pct_mt: float | None = Field(default=5.0, ge=0, le=100)
     min_cells: int = Field(default=3, ge=0)
+    detect_doublets: bool = True
+    expected_doublet_rate: float = Field(default=0.05, gt=0, lt=1)
+    random_state: int = 0
 
     @model_validator(mode="after")
     def _bounds(self) -> QCParams:
@@ -104,6 +107,8 @@ class AnnotateParams(_Strict):
     method: Literal["markers"] = "markers"
     markers: dict[str, list[str]] = Field(default_factory=dict)
     min_score: float = 0.0
+    min_margin: float = Field(default=0.0, ge=0)
+    unclaimed_warn_fraction: float = Field(default=0.05, gt=0, le=1)
     standardize_scores: bool = True
     random_state: int = 0
 

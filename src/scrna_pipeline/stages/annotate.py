@@ -78,13 +78,19 @@ def standardize_scores(obs: pd.DataFrame, columns: dict[str, str]) -> None:
 
 
 def label_clusters(
-    obs: pd.DataFrame, columns: dict[str, str], cluster_key: str, min_score: float
+    obs: pd.DataFrame,
+    columns: dict[str, str],
+    cluster_key: str,
+    min_score: float,
+    min_margin: float = 0.0,
 ) -> pd.DataFrame:
     """Return one row per cluster with mean scores, the winning label and its score."""
     means = obs.groupby(cluster_key, observed=True)[list(columns.values())].mean()
     means.columns = list(columns.keys())
     best_type = means.idxmax(axis=1)
     best_score = means.max(axis=1)
+    runner_up = means.apply(lambda r: r.nlargest(2).index[-1], axis=1)
+    margin = best_score - means.apply(lambda r: r.nlargest(2).iloc[-1], axis=1)
     table = pd.DataFrame(
         {
             "cluster": means.index.astype(str),
@@ -92,15 +98,34 @@ def label_clusters(
             "cell_type": best_type.where(best_score > min_score, UNKNOWN).to_numpy(),
             "best_score": best_score.to_numpy(),
             # margin over the runner-up: low values flag ambiguous clusters
-            "margin": (
-                best_score - means.apply(lambda r: r.nlargest(2).iloc[-1], axis=1)
-            ).to_numpy(),
+                        # margin over the runner-up: low values flag ambiguous clusters
+            "margin": margin.to_numpy(),
+            "runner_up": runner_up.to_numpy(),
+            "ambiguous": ((margin < min_margin) & (best_score > min_score)).to_numpy(),
         }
     )
     for cell_type in means.columns:
         table[f"score: {cell_type}"] = means[cell_type].to_numpy()
     return table.sort_values("cluster", key=lambda s: s.astype(int)).reset_index(drop=True)
 
+def unclaimed_cell_types(
+    obs: pd.DataFrame, columns: dict[str, str], clusters: pd.DataFrame, min_fraction: float
+) -> dict[str, int]:
+    """Cell types that many cells individually match best, but that no cluster is labelled as.
+
+    This catches a population being absorbed into a neighbouring cluster (e.g. CD8 T
+    cells merged into an NK cluster). Per-cell matches are noisy (dropouts, shared
+    markers), so this is a warning, not a failure.
+    """
+    to_type = {col: cell_type for cell_type, col in columns.items()}
+    per_cell = obs[list(columns.values())].idxmax(axis=1).map(to_type)
+    counts = per_cell.value_counts()
+    claimed = set(clusters["cell_type"])
+    return {
+        str(cell_type): int(n)
+        for cell_type, n in counts.items()
+        if cell_type not in claimed and n / len(obs) >= min_fraction
+    }
 
 def run(ctx) -> None:
     params: AnnotateParams = ctx.params
@@ -109,7 +134,16 @@ def run(ctx) -> None:
     columns = score_cell_types(adata, params.markers, params.random_state, ctx.log)
     if params.standardize_scores:
         standardize_scores(adata.obs, columns)
-    clusters = label_clusters(adata.obs, columns, "leiden", params.min_score)
+    clusters = label_clusters(adata.obs, columns, "leiden", params.min_score, params.min_margin)
+
+    unclaimed = unclaimed_cell_types(
+        adata.obs, columns, clusters, params.unclaimed_warn_fraction
+    )
+    for cell_type, n in unclaimed.items():
+        ctx.log.warning(
+            "cell type matched by many cells but assigned to no cluster",
+            extra={"cell_type": cell_type, "n_cells_best_match": n},
+        )
 
     mapping = dict(zip(clusters["cluster"], clusters["cell_type"], strict=True))
     adata.obs["cell_type"] = pd.Categorical(adata.obs["leiden"].astype(str).map(mapping))
@@ -120,6 +154,9 @@ def run(ctx) -> None:
             "barcode": adata.obs_names.astype(str),
             "leiden": adata.obs["leiden"].astype(str).to_numpy(),
             "cell_type": adata.obs["cell_type"].astype(str).to_numpy(),
+            "annotation_ambiguous": adata.obs["leiden"].astype(str)
+            .map(dict(zip(clusters["cluster"], clusters["ambiguous"], strict=True)))
+            .to_numpy(dtype=bool),
         }
     )
     cells = cells.join(qc[["total_counts", "n_genes_by_counts", "pct_counts_mt"]], on="barcode")
@@ -141,5 +178,7 @@ def run(ctx) -> None:
             "cell_type_counts": {str(k): int(v) for k, v in counts.items() if v > 0},
             "n_unknown_cells": int(counts.get(UNKNOWN, 0)),
             "min_cluster_margin": round(float(clusters["margin"].min()), 4),
+            "n_ambiguous_clusters": int(clusters["ambiguous"].sum()),
+            "unclaimed_cell_types": unclaimed,
         }
     )

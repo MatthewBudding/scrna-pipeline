@@ -84,3 +84,55 @@ def test_filter_removes_high_mito_cells_and_rare_genes(synthetic_adata):
     assert removed == set(adata.obs_names[:N_BAD_CELLS])
     assert adata.var_names[0] not in filtered.var_names
     assert filtered.n_vars == adata.n_vars - 1
+
+    
+def _cells_with_planted_doublets(n_pops=4, cells=150, markers=30, n_doublets=30, seed=0):
+    """Distinct synthetic populations plus doublets made by adding two cells from different ones.
+
+    Scrublet needs clearly separated populations to model doublets. The shared
+    pipeline fixture (3 populations, 8 markers each) is too subtle for that, so
+    this test builds its own data.
+    """
+    import anndata as ad
+    import scipy.sparse as sp
+
+    rng = np.random.default_rng(seed)
+    n_genes = n_pops * markers + 200
+    baseline = np.clip(rng.lognormal(-0.5, 1.0, n_genes), 0.05, 8.0)
+    blocks = []
+    for p in range(n_pops):
+        rate = np.tile(baseline, (cells, 1))
+        cols = slice(p * markers, (p + 1) * markers)
+        rate[:, cols] = np.maximum(baseline[cols] * 8.0, 2.0)
+        blocks.append(rng.poisson(rate))
+    singlets = np.vstack(blocks).astype(np.float32)
+    n = len(singlets)
+    first = rng.integers(0, n, n_doublets)
+    second = (first + cells * rng.integers(1, n_pops, n_doublets)) % n  # a different population
+    doublets = singlets[first] + singlets[second]
+
+    adata = ad.AnnData(sp.csr_matrix(np.vstack([singlets, doublets])))
+    adata.obs_names = [f"S{i}-1" for i in range(n)] + [f"D{i}-1" for i in range(n_doublets)]
+    adata.var_names = [f"GENE{i}" for i in range(n_genes)]
+    return adata, n
+
+
+def test_scrublet_flags_planted_doublets():
+    from scrna_pipeline.stages.qc import score_doublets
+
+    adata, n_singlets = _cells_with_planted_doublets()
+    calls = score_doublets(adata, QCParams())["predicted_doublet"].to_numpy()
+
+    caught = calls[n_singlets:].mean()
+    false_alarms = calls[:n_singlets].mean()
+    assert caught >= 0.9, f"only {caught:.0%} of planted doublets flagged"
+    assert false_alarms <= 0.02, f"{false_alarms:.0%} of singlets flagged"
+
+
+def test_doublet_rule_removes_flagged_cells():
+    params = QCParams(min_genes=0, max_genes=None, max_pct_mt=None)
+    m = _metrics([500, 500], [1000, 1000], [1.0, 1.0])
+    m["predicted_doublet"] = [False, True]
+    flagged = apply_cell_filters(m, params)
+    assert flagged["pass_doublet"].tolist() == [True, False]
+    assert flagged["passed_qc"].tolist() == [True, False]

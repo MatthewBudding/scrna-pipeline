@@ -123,7 +123,13 @@ def dataset_config(tmp_path, synthetic_source, monkeypatch) -> Path:
             },
         },
         "params": {
-            "qc": {"min_genes": 20, "max_genes": 1000, "max_pct_mt": 20.0, "min_cells": 3},
+            "qc": {
+                "min_genes": 20,
+                "max_genes": 1000,
+                "max_pct_mt": 20.0,
+                "min_cells": 3,
+                "detect_doublets": False,
+            },
             "normalize": {"n_top_genes": 60},
             "cluster": {"n_pcs": 10, "n_neighbors": 15, "resolution": 1.0},
             "annotate": {
@@ -144,3 +150,5 @@ def cfg(dataset_config):
     from scrna_pipeline.config import load_config
 
     return load_config(PIPELINE_CONFIG, dataset_config)
+
+

@@ -88,9 +88,9 @@ No code changes are needed. Every stage parameter and its default lives in `conf
 
 ## Results: PBMC 3k
 
-Full run: about 1 minute on a laptop-class CPU, most of it UMAP. QC keeps **2,638 of 2,700 cells**, the same count the reference Scanpy tutorial gets with the same thresholds.
+A full run takes between about 20 seconds and 1 minute depending on the machine; clustering and UMAP take most of it. QC keeps **2,638 of 2,700 cells**, the same count the reference Scanpy tutorial gets with the same thresholds.
 
-Annotation recovers the nine canonical PBMC populations:
+Annotation recovers the nine canonical PBMC populations. The counts below come from a Linux run; see [Reproducibility](#reproducibility) for how they shift on other platforms.
 
 | Cell type | Cells | Cell type | Cells |
 |---|---|---|---|
@@ -103,7 +103,26 @@ Annotation recovers the nine canonical PBMC populations:
 ![UMAP by cell type](docs/img/pbmc3k_umap_cell_types.png)
 ![QC distributions](docs/img/pbmc3k_qc_distributions.png)
 
-**Reproducibility check:** force-recomputing `cluster` → `annotate` produces identical cluster labels and bit-identical UMAP coordinates. All stochastic steps are seeded from config.
+### Reproducibility
+
+All stochastic steps (PCA, neighbours, Leiden, UMAP, gene-score control sets) are seeded from config. How far that gets you depends on whether the environment changes:
+
+- **Same environment:** force-recomputing `cluster` → `annotate` gives identical cluster labels and bit-identical UMAP coordinates.
+- **Different package or Python versions, same OS:** Linux runs with Scanpy 1.13.0 / anndata 0.13.4 / Python 3.13 and with Scanpy 1.12.6 / anndata 0.13.5 / Python 3.12 gave identical cell-type counts.
+- **Different OS:** a Windows run matched exactly through QC and normalization, and on the well-separated populations (B, DC, Platelet). Borders between populations that form a biological continuum moved, by up to about 70 cells:
+
+  | Cell type | Linux | Windows |
+  |---|---|---|
+  | Naive CD4 T | 583 | 511 |
+  | Memory CD4 T | 581 | 644 |
+  | CD8 T | 295 | 308 |
+  | NK | 150 | 146 |
+  | CD14+ Mono | 427 | 413 |
+  | FCGR3A+ Mono | 210 | 224 |
+
+  The cause is platform-level floating-point differences in the numerical libraries. Those shift the nearest-neighbour graph slightly, and Leiden then draws ambiguous borders differently. In both runs, the clusters with the lowest annotation `margin` sit on exactly those borders.
+
+**Consequence for artifact versions:** a version ID is a hash of inputs (config, upstream version, code version), not of the computing environment. The same `cluster` version ID can therefore hold different contents on different platforms. Each `manifest.json` records output checksums and package versions, so a divergence like this can be detected. Preventing it means running in one pinned environment: the Docker image planned for Week 2 is meant to be the reference environment for published results.
 
 **A finding worth noting:** the first annotation pass used the two-gene marker sets from the Seurat tutorial and took a plain argmax of `score_genes` scores. That mislabelled cytotoxic CD8 T cells as NK. Raw gene-set scores aren't comparable across cell types: NK markers (GNLY, NKG7) are expressed so highly that they win any argmax, and CD8 effector cells express NKG7 too. Two changes fixed it:
 
